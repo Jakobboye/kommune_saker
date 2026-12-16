@@ -1,0 +1,22 @@
+name: Kommune-saker
+slug: kommune_saker
+version: "0.1.0"
+description: Lokal møte- og saksoversikt for Nesodden kommune
+url: https://github.com/Jakobboye/kommune_saker
+arch:
+  - amd64
+  - aarch64
+  - armv7
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8000
+panel_icon: mdi:city-variant
+panel_title: Kommune-saker
+options:
+  ollama_url: http://host.docker.internal:11434/v1
+  model: qwen3:14b
+schema:
+  ollama_url: str
+  model: str
+

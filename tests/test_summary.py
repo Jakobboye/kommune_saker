@@ -1,0 +1,156 @@
+import pytest
+
+from app.summary import MeetingSummary, SummaryService
+
+
+class FakeModel:
+    model = "test-model"
+
+    async def json_response(self, _system: str, _user: str):
+        return {
+            "overview": ["Møtet har en sak om drift."],
+            "priority_cases": ["Saken har økonomiske følger."],
+            "cases": [
+                {
+                    "case_id": 100,
+                    "case_number": "PS 1/2027",
+                    "title": "Drift",
+                    "summary": "Administrasjonen foreslår å fortsette driften.",
+                    "proposed_decision": "Fortsett driften.",
+                    "economic_consequences": "Koster 1 million kroner.",
+                    "change_since_previous": None,
+                    "importance": "Budsjettsaken påvirker neste år.",
+                    "citations": [
+                        {
+                            "document_id": 200,
+                            "title": "Saksframlegg",
+                            "page": 3,
+                            "url": "/Documents/ShowDocument/db/1/200",
+                        }
+                    ],
+                    "uncertainty": None,
+                }
+            ],
+            "warnings": [],
+        }
+
+
+class NeverCalledElements:
+    async def get_case(self, _case_id: int):
+        raise AssertionError("Testen skal ikke hente fra portalen")
+
+
+def test_meeting_summary_requires_structured_citations():
+    with pytest.raises(ValueError):
+        MeetingSummary.model_validate({"overview": ["Tekst"], "cases": []})
+
+
+def test_summary_rejects_document_not_present_in_context():
+    summary = MeetingSummary.model_validate(
+        {
+            "overview": ["Møtet har en sak om drift."],
+            "priority_cases": [],
+            "cases": [
+                {
+                    "case_id": 100,
+                    "title": "Drift",
+                    "summary": "Administrasjonen foreslår å fortsette driften.",
+                    "citations": [
+                        {
+                            "document_id": 999,
+                            "title": "Fantomsak",
+                            "url": "https://invalid.example",
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+
+
+def test_missing_model_citation_is_filled_from_case_context():
+    response = {
+    "overview": ["Møtet har en metadata-sak."],
+    "cases": [
+        {
+            "case_id": 100,
+            "title": "Referatsaker",
+            "summary": "Saken er oppført på saksliste.",
+            "citations": [],
+        }
+    ],
+    }
+    cases = [
+    {
+        "case_id": 100,
+        "documents": [
+            {
+                "document_id": 0,
+                "title": "Elements – saksliste og møteinformasjon",
+                "page": None,
+                "url": "https://elements.example/DmbMeeting/1",
+            }
+        ],
+    }
+    ]
+
+    repaired = SummaryService._fill_missing_citations(response, cases)
+    summary = MeetingSummary.model_validate(repaired)
+
+    assert summary.cases[0].citations[0].document_id == 0
+    assert "Ingen publisert dokumenttekst" in (
+    summary.cases[0].uncertainty or ""
+    )
+    SummaryService._validate_summary_sources(summary, cases)
+
+    with pytest.raises(ValueError, match="kildehenvisning"):
+        SummaryService._validate_summary_sources(
+            summary,
+            [
+                {
+                    "case_id": 100,
+                    "documents": [
+                        {
+                            "document_id": 200,
+                            "title": "Saksframlegg",
+                            "page": None,
+                            "url": "https://valid.example",
+                        }
+                    ],
+                }
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_agent_answers_only_after_summary_exists(database, settings):
+    meeting = {
+        "Id": 1,
+        "MeetingNumber": 1,
+        "DmbId": 8,
+        "MeetingRoom": "Rådhuset",
+        "StartDate": "2027-02-03T17:15:00+01:00",
+        "EndDate": "2027-02-03T21:00:00+01:00",
+        "Database": "db",
+    }
+    list_record = {
+        "MO_ID": 1,
+        "MO_START": "2027-02-03T17:15:00",
+        "MO_SLUTT": "2027-02-03T21:00:00",
+        "MO_ROM": "Rådhuset",
+        "UT_ID": 8,
+        "Database": "db",
+    }
+    now = "2026-12-16T21:00:00+01:00"
+    database.upsert_board(8, "Kommunestyret", "KST", now)
+    database.upsert_meeting(meeting, list_record, "hash", now)
+    database.commit()
+    service = SummaryService(
+        database,
+        NeverCalledElements(),
+        settings,
+        model=FakeModel(),
+    )
+
+    with pytest.raises(ValueError, match="Generer et sammendrag"):
+        await service.answer("Hva er viktig?", 1)

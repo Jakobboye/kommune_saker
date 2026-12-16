@@ -1,0 +1,2 @@
+"""Kommune-saker application."""
+

@@ -1,0 +1,10 @@
+.env
+.local-data/
+data/
+web/node_modules/
+web/dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+

@@ -1,0 +1,39 @@
+services:
+  app:
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      KOMMUNE_SAKER_DATA_DIR: /data
+      KOMMUNE_SAKER_OLLAMA_BASE_URL: http://ollama:11434/v1
+      KOMMUNE_SAKER_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:14b}
+    command:
+      - python3
+      - -m
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    volumes:
+      - kommune-saker-data:/data
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  kommune-saker-data:
+  ollama-models:
+

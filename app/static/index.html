@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#143c33" />
+    <title>Kommune-saker</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Nesodden kommune · lokal arbeidsflate</p>
+        <h1>Kommune-saker</h1>
+        <p>
+          Forbered deg på politiske møter med en enkel saksoversikt og
+          kildeforankrede, lokale AI-sammendrag.
+        </p>
+      </div>
+      <button class="button primary" id="sync-button" type="button">
+        <span class="button-icon" aria-hidden="true">↻</span>
+        Oppdater møter
+      </button>
+    </header>
+
+    <main>
+      <section id="reminder" class="reminder" hidden>
+        <span class="reminder-icon" aria-hidden="true">!</span>
+        <div>
+          <strong id="reminder-title"></strong>
+          <p id="reminder-copy"></p>
+        </div>
+        <button id="dismiss-reminder" class="icon-button" type="button" aria-label="Lukk påminnelse">×</button>
+      </section>
+
+      <div id="notice" class="notice" role="status" hidden></div>
+      <div id="error" class="notice error" role="alert" hidden></div>
+
+      <section class="toolbar" aria-label="Møtefiltre">
+        <label class="search">
+          <span>Søk i møter og saker</span>
+          <input id="query" type="search" placeholder="f.eks. kultur, skole, trafikk…" />
+        </label>
+        <label>
+          <span>Utvalg</span>
+          <select id="board-filter">
+            <option value="">Alle utvalg</option>
+          </select>
+        </label>
+        <label>
+          <span>År</span>
+          <select id="year-filter">
+            <option>2025</option>
+            <option selected>2026</option>
+            <option>2027</option>
+            <option>2028</option>
+          </select>
+        </label>
+        <label class="checkbox">
+          <input id="include-past" type="checkbox" checked />
+          <span>Vis eldre, innhentede møter</span>
+        </label>
+      </section>
+
+      <div class="content-grid">
+        <section class="panel meetings-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow dark">Kommende</p>
+              <h2>Møter</h2>
+            </div>
+            <span class="count" id="meeting-count">0</span>
+          </div>
+          <div id="meeting-list" class="meeting-list"></div>
+        </section>
+
+        <section class="panel detail-panel">
+          <div id="meeting-detail" class="empty-state">
+            <div class="empty-icon">§</div>
+            <h2>Velg et møte</h2>
+            <p>Saker, originalkilder, AI-sammendrag og agent vises her.</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel topic-panel">
+        <div>
+          <p class="eyebrow dark">Følg med</p>
+          <h2>Temaer jeg vil finne</h2>
+          <p>Appen filtrerer lokal møte- og saksdata etter ordene du legger til.</p>
+        </div>
+        <form id="topic-form">
+          <label>
+            <span>Navn</span>
+            <input id="topic-name" required maxlength="80" placeholder="F.eks. skolen" />
+          </label>
+          <label>
+            <span>Søkestreng</span>
+            <input id="topic-query" required maxlength="200" placeholder="skole skolerute" />
+          </label>
+          <button class="button secondary" type="submit">Lagre tema</button>
+        </form>
+        <div id="topics" class="topic-list"></div>
+      </section>
+
+      <p class="source-note">
+        Datakilde: Elements Publikum. Oppdatering skjer bare når du trykker
+        «Oppdater møter» eller «Analyser møte». Alle sammendrag er merket som
+        AI-generert og skal kontrolleres mot originaldokumentene.
+      </p>
+    </main>
+
+    <template id="meeting-card-template">
+      <button type="button" class="meeting-card">
+        <span class="date-block">
+          <strong class="date-day"></strong>
+          <span class="date-month"></span>
+        </span>
+        <span class="meeting-copy">
+          <span class="meeting-name"></span>
+          <span class="meeting-time"></span>
+          <span class="meeting-cases"></span>
+        </span>
+        <span aria-hidden="true">›</span>
+      </button>
+    </template>
+
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>
+
