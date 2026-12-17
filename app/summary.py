@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from datetime import datetime
 from typing import Any, Protocol, Self, cast
@@ -11,6 +12,7 @@ from openai import (
     APITimeoutError,
     AsyncOpenAI,
     BadRequestError,
+    InternalServerError,
     NotFoundError,
 )
 from pydantic import BaseModel, Field, ValidationError
@@ -23,6 +25,7 @@ from .elements import ElementsClient
 
 PROMPT_VERSION = "meeting-summary-v2"
 WINDOWS_PROMPT_LIMIT = 24_000
+logger = logging.getLogger(__name__)
 
 
 class Citation(BaseModel):
@@ -109,6 +112,17 @@ class LocalModel:
                 "teksten er lengre enn kontekstvinduet. Øk kontekstlengden i "
                 "Ollama (miljøvariabelen OLLAMA_CONTEXT_LENGTH, f.eks. 16384) "
                 "eller senk KOMMUNE_SAKER_OLLAMA_MAX_CONTEXT_CHARS."
+            ) from exc
+        except InternalServerError as exc:
+            logger.exception(
+                "Ollama feilet under kjøring av modellen %s: %s",
+                self.model,
+                exc.response.text,
+            )
+            raise ValueError(
+                f"Ollama fikk en intern feil under kjøring av modellen '{self.model}'. "
+                "Se Ollama-serverloggen for årsaken. Prøv eventuelt å starte "
+                "Ollama på nytt eller bruke en mindre modell eller kontekstlengde."
             ) from exc
         except APIConnectionError as exc:
             raise ValueError(

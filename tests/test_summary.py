@@ -1,6 +1,8 @@
+import httpx
 import pytest
+from openai import AsyncOpenAI
 
-from app.summary import MeetingSummary, SummaryService
+from app.summary import LocalModel, MeetingSummary, SummaryService
 
 
 class FakeModel:
@@ -38,6 +40,31 @@ class FakeModel:
 class NeverCalledElements:
     async def get_case(self, _case_id: int):
         raise AssertionError("Testen skal ikke hente fra portalen")
+
+
+@pytest.mark.asyncio
+async def test_local_model_reports_ollama_server_error(caplog):
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500,
+            json={"error": "runner connection closed"},
+            request=request,
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
+        async with AsyncOpenAI(
+            api_key="ollama",
+            base_url="http://localhost:11434/v1",
+            http_client=http_client,
+            max_retries=0,
+        ) as client:
+            model = LocalModel(
+                base_url="http://localhost:11434/v1", model="test", client=client
+            )
+            with pytest.raises(ValueError, match="Ollama fikk en intern feil"):
+                await model.json_response("system", "prompt")
+
+    assert "runner connection closed" in caplog.text
 
 
 def test_meeting_summary_requires_structured_citations():
