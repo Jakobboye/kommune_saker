@@ -35,7 +35,24 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 Runtime-versjonen er statisk og ligger i `app/static`, slik at grunnappen bare
 trenger Python og ikke en separat Node-byggesteg.
 
-## GitHub Copilot som AI-leverandør
+## Lokal Ollama-modell
+
+Appen bruker et OpenAI-kompatibelt endepunkt, typisk Ollama:
+
+```powershell
+ollama serve
+ollama pull qwen3:14b
+```
+
+Sett `KOMMUNE_SAKER_AI_PROVIDER=ollama` samt modell og adresse i `.env`.
+Modellene må sjekkes mot et lite norsk fasitsett før de brukes til reelle
+beslutninger. AI-sammendrag er hjelp til lesing, ikke en erstatning for
+originaldokumentene.
+
+Hvis lokal modell kjører i en annen container/maskin, må
+`KOMMUNE_SAKER_OLLAMA_BASE_URL` peke dit.
+
+## Alternativ: GitHub Copilot som AI-leverandør
 
 Den lokale standardkonfigurasjonen bruker GitHub Copilot CLI. Installer den og
 logg inn med din GitHub-konto:
@@ -69,23 +86,6 @@ nettverkstillatelser. Sammendragsgrunnlaget sendes til GitHub/Copilots
 modellinfrastruktur. Personlige Copilot-abonnementer kan ha andre
 data-/treningsinnstillinger enn Copilot Business/Enterprise, så kontroller
 GitHub-kontoens innstillinger før bruk med dokumenter du ikke vil dele.
-
-## Alternativ: Lokal Ollama-modell
-
-Appen bruker et OpenAI-kompatibelt endepunkt, typisk Ollama:
-
-```powershell
-ollama serve
-ollama pull qwen3:14b
-```
-
-Sett `KOMMUNE_SAKER_AI_PROVIDER=ollama` samt modell og adresse i `.env`.
-Modellene må sjekkes mot et lite norsk fasitsett før de brukes til reelle
-beslutninger. AI-sammendrag er hjelp til lesing, ikke en erstatning for
-originaldokumentene.
-
-Hvis lokal modell kjører i en annen container/maskin, må
-`KOMMUNE_SAKER_OLLAMA_BASE_URL` peke dit.
 
 ## Docker Compose
 

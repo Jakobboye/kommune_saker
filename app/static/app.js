@@ -216,7 +216,7 @@ async function loadMeeting(meetingId) {
         "p",
         "",
         agendaIsPublished
-          ? "Dokumenter hentes og analyseres først nå med den konfigurerte AI-leverandøren (standard: GitHub Copilot)."
+          ? "Dokumenter hentes og analyseres først nå med den konfigurerte AI-leverandøren (standard: Ollama)."
           : "Sakslisten er ikke publisert ennå. Oppdater møtet igjen etter at innkallingen er tilgjengelig.",
       ),
     );
