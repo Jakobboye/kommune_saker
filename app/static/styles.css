@@ -197,6 +197,67 @@ main {
   box-shadow: 0 8px 25px rgb(35 66 56 / 5%);
 }
 
+.ai-settings-panel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  padding: 0.55rem 0.75rem;
+}
+
+.ai-settings-title {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ai-settings-form {
+  display: grid;
+  grid-template-columns: 155px minmax(150px, 280px) auto minmax(180px, 1fr);
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.ai-settings-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.ai-settings-form label {
+  gap: 0.15rem;
+}
+
+.ai-settings-form label > span {
+  font-size: 0.65rem;
+  line-height: 1;
+}
+
+.ai-settings-form input,
+.ai-settings-form select {
+  min-height: 2.1rem;
+  height: 2.1rem;
+  padding: 0.38rem 0.55rem;
+  font-size: 0.82rem;
+}
+
+.ai-settings-form .button {
+  min-height: 2.1rem;
+  height: 2.1rem;
+  padding: 0.38rem 0.65rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.ai-settings-panel [hidden],
+.ai-settings-form [hidden] {
+  display: none;
+}
+
 label {
   display: grid;
   gap: 0.32rem;
@@ -593,6 +654,22 @@ textarea:focus {
     grid-column: 1 / -1;
   }
 
+  .ai-settings-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-settings-status {
+    grid-column: 1 / -1;
+  }
+
+  .ai-settings-form {
+    grid-template-columns: 155px minmax(150px, 1fr) auto;
+  }
+
+  .ai-settings-form .ai-settings-status {
+    grid-column: 1 / -1;
+  }
+
   .content-grid {
     grid-template-columns: 1fr;
   }
@@ -613,6 +690,7 @@ textarea:focus {
 
   .toolbar,
   .topic-panel form,
+  .ai-settings-form,
   .agent-form {
     grid-template-columns: 1fr;
   }

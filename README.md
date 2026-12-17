@@ -118,13 +118,17 @@ SQLite-databasen.
 ## Bruk
 
 1. Velg år og eventuelt utvalg.
-2. Trykk **Oppdater møter**. Oppdateringen henter kommende møter og ferdige møter
+2. Velg AI-agent og modell i **Modell og leverandør**. Valget brukes av både
+   møtesammendrag og agent, og lagres lokalt. GitHub Copilot kan stå tomt for
+   kontoens standardmodell; for Ollama kan du skrive inn modellnavnet som er
+   lastet i det konfigurerte Ollama-endepunktet.
+3. Trykk **Oppdater møter**. Oppdateringen henter kommende møter og ferdige møter
    fra de siste 30 dagene, samt deres offentlige sakslistemetadater.
-3. Åpne et møte. Tidligere innhentede møter beholdes.
-4. Trykk **Analyser møte** for å hente publiserte dokumenter, trekke ut tekst,
+4. Åpne et møte. Tidligere innhentede møter beholdes.
+5. Trykk **Analyser møte** for å hente publiserte dokumenter, trekke ut tekst,
    slette originalen fra arbeidsminnet og generere et lokalt sammendrag.
-5. Kontroller sammendraget mot kildelenkene.
-6. Legg til temaer for å finne møter og saker på fritekst.
+6. Kontroller sammendraget mot kildelenkene.
+7. Legg til temaer for å finne møter og saker på fritekst.
 
 Varsler vises i appen neste gang den åpnes når et innhentet møte er mindre enn
 syv dager unna.

@@ -62,6 +62,42 @@
         </label>
       </section>
 
+      <section class="panel ai-settings-panel" aria-labelledby="ai-settings-title">
+        <h2 id="ai-settings-title" class="ai-settings-title">AI-agent</h2>
+        <form id="ai-settings-form" class="ai-settings-form">
+          <label>
+            <span>Agent / leverandør</span>
+            <select id="ai-provider">
+              <option value="copilot">GitHub Copilot</option>
+              <option value="ollama">Ollama</option>
+            </select>
+          </label>
+          <label id="copilot-model-field">
+            <span>Copilot-modell</span>
+            <input
+              id="copilot-model"
+              type="text"
+              maxlength="200"
+              placeholder="La stå tom for kontoen sin standardmodell"
+            />
+          </label>
+          <label id="ollama-model-field" hidden>
+            <span>Ollama-modell</span>
+            <input
+              id="ollama-model"
+              type="text"
+              required
+              maxlength="200"
+              placeholder="qwen3:14b"
+              list="ollama-model-options"
+            />
+            <datalist id="ollama-model-options"></datalist>
+          </label>
+          <button class="button secondary" type="submit">Lagre modellvalg</button>
+          <p id="ai-settings-status" class="ai-settings-status"></p>
+        </form>
+      </section>
+
       <div class="content-grid">
         <section class="panel meetings-panel">
           <div class="panel-heading">

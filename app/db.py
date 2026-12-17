@@ -138,6 +138,11 @@ class Database:
                 status TEXT NOT NULL,
                 message TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         self._connection.execute(
@@ -150,6 +155,21 @@ class Database:
             "SELECT 1 FROM meetings WHERE id = ?", (meeting_id,)
         ).fetchone()
         return row is not None
+
+    def get_setting(self, key: str) -> str | None:
+        row = self._connection.execute(
+            "SELECT value FROM app_settings WHERE key = ?", (key,)
+        ).fetchone()
+        return str(row["value"]) if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        self._connection.execute(
+            """
+            INSERT INTO app_settings(key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
 
     def upsert_board(
         self, board_id: int, name: str, short_code: str | None, now: str

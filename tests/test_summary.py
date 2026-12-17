@@ -229,3 +229,64 @@ def test_inexact_model_citation_is_normalized_to_trusted_source():
     assert summary.cases[0].citations[0].page == 4
     assert summary.cases[0].citations[0].url.endswith("/601")
     assert "normalisert" in (summary.cases[0].uncertainty or "")
+
+
+class SchemaIgnoringThenValidModel:
+    model = "test-model"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def json_response(self, _system: str, _user: str):
+        self.calls += 1
+        if self.calls == 1:
+            return {"summary": "The meeting covered infrastructure."}
+        return await FakeModel().json_response(_system, _user)
+
+
+@pytest.mark.asyncio
+async def test_summary_retries_once_when_model_ignores_schema(
+    database, settings, monkeypatch
+):
+    now = "2026-12-16T21:00:00+01:00"
+    database.upsert_board(8, "Kommunestyret", "KST", now)
+    database.upsert_meeting(
+        {
+            "Id": 1,
+            "DmbId": 8,
+            "StartDate": "2027-02-03T17:15:00+01:00",
+            "Database": "db",
+        },
+        {"MO_ID": 1, "UT_ID": 8},
+        "hash",
+        now,
+    )
+    database.replace_cases(1, [{"Id": 100, "Title": "Drift"}], now)
+    database.save_document(
+        document_id=200,
+        case_id=100,
+        meeting_id=1,
+        title="Saksframlegg",
+        document_type="SF",
+        mime_type="text/plain",
+        is_main=True,
+        source_url="/Documents/ShowDocument/db/1/200",
+        content_hash="doc-hash",
+        chunks=[(0, 1, 1, "Administrasjonen foreslår å fortsette driften.")],
+        now=now,
+    )
+    database.commit()
+
+    async def skip_download(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(SummaryService, "_prepare_documents", skip_download)
+    model = SchemaIgnoringThenValidModel()
+    service = SummaryService(
+        database, NeverCalledElements(), settings, model=model
+    )
+
+    result = await service.analyze_meeting(1)
+
+    assert model.calls == 2
+    assert result["summary"]["cases"][0]["case_id"] == 100

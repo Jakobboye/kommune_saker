@@ -183,6 +183,15 @@ def test_published_meeting_protocol_marks_cases_as_published(database):
     assert case["protocol_published"] == 1
 
 
+def test_app_settings_are_persisted(database):
+    database.set_setting("ai.provider", "ollama")
+    database.set_setting("ai.ollama_model", "qwen3:14b")
+    database.commit()
+
+    assert database.get_setting("ai.provider") == "ollama"
+    assert database.get_setting("ai.ollama_model") == "qwen3:14b"
+
+
 @pytest.mark.asyncio
 async def test_removed_case_is_recorded_as_a_change(database, settings):
     fake = FakeElements()

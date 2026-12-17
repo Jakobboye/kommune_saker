@@ -2,9 +2,10 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -34,11 +35,36 @@ class TopicRequest(BaseModel):
     board_id: int | None = None
 
 
+class AISettingsRequest(BaseModel):
+    provider: Literal["copilot", "ollama"]
+    copilot_model: str | None = Field(default=None, max_length=200)
+    ollama_model: str = Field(min_length=1, max_length=200)
+
+
 def source_meeting_url(meeting_id: int) -> str:
     return (
         f"{settings.elements_base_url}/{settings.elements_tenant}"
         f"/DmbMeeting/{meeting_id}"
     )
+
+
+async def available_ollama_models() -> tuple[bool, list[str]]:
+    tags_base = settings.ollama_base_url
+    if tags_base.endswith("/v1"):
+        tags_base = tags_base[:-3]
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            response = await client.get(f"{tags_base.rstrip('/')}/api/tags")
+            response.raise_for_status()
+            payload = response.json()
+            models = [
+                str(model["name"])
+                for model in payload.get("models", [])
+                if isinstance(model, dict) and model.get("name")
+            ]
+            return True, models
+    except (httpx.HTTPError, ValueError):
+        return False, []
 
 
 def create_app(
@@ -49,6 +75,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.database = database or Database(settings.database_path)
+        provider = app.state.database.get_setting("ai.provider")
+        copilot_model = app.state.database.get_setting("ai.copilot_model")
+        ollama_model = app.state.database.get_setting("ai.ollama_model")
+        if provider in ("copilot", "ollama"):
+            settings.ai_provider = provider
+        if copilot_model is not None:
+            settings.copilot_model = copilot_model or None
+        if ollama_model:
+            settings.ollama_model = ollama_model
         app.state.elements_client = (
             elements_client or create_client_from_settings(settings)
         )
@@ -76,6 +111,51 @@ def create_app(
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/settings/ai")
+    async def get_ai_settings() -> dict[str, Any]:
+        ollama_available, available_models = await available_ollama_models()
+        return {
+            "provider": settings.ai_provider,
+            "copilot_model": settings.copilot_model,
+            "ollama_model": settings.ollama_model,
+            "ollama_available": ollama_available,
+            "available_ollama_models": available_models,
+        }
+
+    @app.patch("/api/settings/ai")
+    async def update_ai_settings(
+        request: Request,
+        payload: AISettingsRequest,
+    ) -> dict[str, Any]:
+        copilot_model = (
+            payload.copilot_model.strip()
+            if payload.copilot_model and payload.copilot_model.strip()
+            else None
+        )
+        ollama_model = payload.ollama_model.strip()
+
+        settings.ai_provider = payload.provider
+        settings.copilot_model = copilot_model
+        settings.ollama_model = ollama_model
+
+        database = request.app.state.database
+        database.set_setting("ai.provider", payload.provider)
+        database.set_setting(
+            "ai.copilot_model",
+            copilot_model or "",
+        )
+        database.set_setting("ai.ollama_model", ollama_model)
+        database.commit()
+
+        ollama_available, available_models = await available_ollama_models()
+        return {
+            "provider": settings.ai_provider,
+            "copilot_model": settings.copilot_model,
+            "ollama_model": settings.ollama_model,
+            "ollama_available": ollama_available,
+            "available_ollama_models": available_models,
+        }
 
     @app.get("/api/boards")
     async def boards(request: Request) -> list[dict[str, Any]]:
@@ -185,7 +265,16 @@ def create_app(
             settings,
         )
         try:
-            return await service.answer(payload.question, payload.meeting_id)
+            answer = await service.answer(payload.question, payload.meeting_id)
+            if settings.ai_provider == "copilot":
+                model_name = (
+                    f"GitHub Copilot ({settings.copilot_model})"
+                    if settings.copilot_model
+                    else "GitHub Copilot (account default)"
+                )
+            else:
+                model_name = settings.ollama_model
+            return {"model": model_name, **answer}
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

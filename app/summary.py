@@ -6,8 +6,13 @@ from datetime import datetime
 from typing import Any, Protocol, Self, cast
 from zoneinfo import ZoneInfo
 
-from openai import AsyncOpenAI
-from pydantic import BaseModel, Field
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    NotFoundError,
+)
+from pydantic import BaseModel, Field, ValidationError
 
 from .config import Settings
 from .db import Database
@@ -82,15 +87,30 @@ class LocalModel:
             await self._client.close()
 
     async def json_response(self, system: str, user: str) -> dict[str, Any]:
-        completion = await self._client.chat.completions.create(
-            model=self.model,
-            temperature=0.1,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        )
+        try:
+            completion = await self._client.chat.completions.create(
+                model=self.model,
+                temperature=0.1,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+        except NotFoundError as exc:
+            raise ValueError(
+                f"Ollama-modellen '{self.model}' finnes ikke lokalt. "
+                "Installer den med «ollama pull <modellnavn>» eller velg en annen modell."
+            ) from exc
+        except APIConnectionError as exc:
+            raise ValueError(
+                "Ollama er ikke tilgjengelig. Start Ollama og kontroller at "
+                "modellserveren kjører på den konfigurerte adressen."
+            ) from exc
+        except APITimeoutError as exc:
+            raise ValueError(
+                f"Ollama svarte ikke innen tidsfristen for modellen '{self.model}'."
+            ) from exc
         text = completion.choices[0].message.content
         if not text:
             raise ValueError("Den lokale modellen returnerte et tomt svar")
@@ -279,13 +299,27 @@ class SummaryService:
             }
         prompt = self._summary_prompt(meeting, cases, meeting_documents)
         response, model_name = await self._ask_model(system, prompt)
-        response = self._fill_missing_citations(
-            response, cases, meeting_documents
-        )
-        response = self._canonicalize_citations(
-            response, cases, meeting_documents
-        )
-        summary = MeetingSummary.model_validate(response)
+        try:
+            summary = self._parse_summary(response, cases, meeting_documents)
+        except ValidationError:
+            # Weaker models sometimes ignore the schema; retry once with a reminder.
+            retry_prompt = (
+                f"{prompt}\n\nForrige svar fulgte ikke skjemaet. Svar på nytt "
+                'med JSON som har toppnøklene "overview" (liste med tekst), '
+                '"priority_cases", "cases" og "warnings", akkurat som i '
+                "mønsteret over. Bruk norsk bokmål og ingen andre toppnøkler."
+            )
+            response, model_name = await self._ask_model(system, retry_prompt)
+            try:
+                summary = self._parse_summary(
+                    response, cases, meeting_documents
+                )
+            except ValidationError as exc:
+                raise ValueError(
+                    f"Modellen {model_name} svarte ikke i det påkrevde "
+                    "sammendragsformatet, heller ikke etter nytt forsøk. "
+                    "Velg en mer kapabel modell under AI-agent."
+                ) from exc
         self._validate_summary_sources(
             summary, cases, meeting_documents
         )
@@ -483,6 +517,21 @@ class SummaryService:
                 }
             )
         return cases
+
+    @classmethod
+    def _parse_summary(
+        cls,
+        response: dict[str, Any],
+        cases: list[dict[str, Any]],
+        meeting_documents: list[dict[str, Any]] | None,
+    ) -> MeetingSummary:
+        response = cls._fill_missing_citations(
+            response, cases, meeting_documents
+        )
+        response = cls._canonicalize_citations(
+            response, cases, meeting_documents
+        )
+        return MeetingSummary.model_validate(response)
 
     @staticmethod
     def _fill_missing_citations(

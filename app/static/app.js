@@ -2,6 +2,7 @@ const state = {
   boards: [],
   meetings: [],
   topics: [],
+  aiSettings: null,
   activeMeetingId: null,
 };
 
@@ -24,6 +25,14 @@ const elements = {
   topicName: document.querySelector("#topic-name"),
   topicQuery: document.querySelector("#topic-query"),
   topics: document.querySelector("#topics"),
+  aiSettingsForm: document.querySelector("#ai-settings-form"),
+  aiProvider: document.querySelector("#ai-provider"),
+  copilotModel: document.querySelector("#copilot-model"),
+  ollamaModel: document.querySelector("#ollama-model"),
+  ollamaModelOptions: document.querySelector("#ollama-model-options"),
+  copilotModelField: document.querySelector("#copilot-model-field"),
+  ollamaModelField: document.querySelector("#ollama-model-field"),
+  aiSettingsStatus: document.querySelector("#ai-settings-status"),
   template: document.querySelector("#meeting-card-template"),
 };
 
@@ -91,6 +100,14 @@ function formatMeetingDate(value) {
   return dateFormatter.format(new Date(value));
 }
 
+function getActiveAIName() {
+  if (!state.aiSettings) return "den valgte AI-leverandøren";
+  if (state.aiSettings.provider === "copilot") {
+    return `GitHub Copilot${state.aiSettings.copilot_model ? ` (${state.aiSettings.copilot_model})` : " (kontoens standardmodell)"}`;
+  }
+  return `Ollama (${state.aiSettings.ollama_model})`;
+}
+
 async function loadLocalData() {
   clearMessages();
   const params = new URLSearchParams();
@@ -98,11 +115,12 @@ async function loadLocalData() {
   if (elements.query.value.trim()) params.set("q", elements.query.value.trim());
   if (elements.includePast.checked) params.set("include_past", "true");
 
-  const [boards, meetings, reminders, topics] = await Promise.all([
+  const [boards, meetings, reminders, topics, aiSettings] = await Promise.all([
     request("api/boards"),
     request(`api/meetings?${params}`),
     request("api/reminders"),
     request("api/topics"),
+    request("api/settings/ai"),
   ]);
   state.boards = boards;
   state.meetings = meetings.filter(
@@ -110,10 +128,12 @@ async function loadLocalData() {
       new Date(meeting.start_at).getFullYear() === Number(elements.year.value),
   );
   state.topics = topics;
+  state.aiSettings = aiSettings;
   renderBoards();
   renderMeetings();
   renderReminder(reminders);
   renderTopics();
+  renderAISettings();
 }
 
 function renderBoards() {
@@ -216,7 +236,7 @@ async function loadMeeting(meetingId) {
         "p",
         "",
         agendaIsPublished
-          ? "Dokumenter hentes og analyseres først nå med den konfigurerte AI-leverandøren (standard: Ollama)."
+          ? `Dokumenter hentes og analyseres først nå med ${getActiveAIName()}.`
           : "Sakslisten er ikke publisert ennå. Oppdater møtet igjen etter at innkallingen er tilgjengelig.",
       ),
     );
@@ -286,7 +306,11 @@ async function loadMeeting(meetingId) {
             question: agentInput.value,
           }),
         });
-        agentAnswer.textContent = response.answer;
+        agentAnswer.replaceChildren(
+          create("span", "ai-label", `AI-generert · ${response.model}`),
+          document.createElement("br"),
+          document.createTextNode(response.answer),
+        );
         agentAnswer.hidden = false;
       } catch (cause) {
         showError(cause);
@@ -424,6 +448,40 @@ function renderTopics() {
   }
 }
 
+function renderAISettings() {
+  if (!state.aiSettings) return;
+  elements.aiProvider.value = state.aiSettings.provider;
+  elements.copilotModel.value = state.aiSettings.copilot_model || "";
+  elements.ollamaModel.value = state.aiSettings.ollama_model;
+  elements.ollamaModelOptions.replaceChildren(
+    ...(state.aiSettings.available_ollama_models || []).map((model) =>
+      new Option(model, model),
+    ),
+  );
+  updateAIModelFields();
+  if (state.aiSettings.provider === "copilot") {
+    elements.aiSettingsStatus.textContent =
+      `Aktiv: GitHub Copilot · ${state.aiSettings.copilot_model || "kontoens standardmodell"}`;
+  } else if (!state.aiSettings.ollama_available) {
+    elements.aiSettingsStatus.textContent =
+      "Ollama er ikke tilgjengelig på den konfigurerte adressen.";
+  } else {
+    const models = state.aiSettings.available_ollama_models || [];
+    const installed = models.includes(state.aiSettings.ollama_model);
+    elements.aiSettingsStatus.textContent = installed
+      ? `Aktiv: Ollama · ${state.aiSettings.ollama_model}`
+      : `Modellen «${state.aiSettings.ollama_model}» er ikke installert i Ollama.`;
+  }
+}
+
+function updateAIModelFields() {
+  const ollama = elements.aiProvider.value === "ollama";
+  elements.copilotModelField.hidden = ollama;
+  elements.ollamaModelField.hidden = !ollama;
+  elements.copilotModel.required = false;
+  elements.ollamaModel.required = ollama;
+}
+
 function create(tag, className, text) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -467,6 +525,32 @@ elements.syncButton.addEventListener("click", async () => {
 
 elements.dismissReminder.addEventListener("click", () => {
   elements.reminder.hidden = true;
+});
+
+elements.aiProvider.addEventListener("change", updateAIModelFields);
+
+elements.aiSettingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearMessages();
+  const submitButton = elements.aiSettingsForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    const saved = await request("api/settings/ai", {
+      method: "PATCH",
+      body: JSON.stringify({
+        provider: elements.aiProvider.value,
+        copilot_model: elements.copilotModel.value,
+        ollama_model: elements.ollamaModel.value,
+      }),
+    });
+    state.aiSettings = saved;
+    renderAISettings();
+    showNotice("AI-agent og modell er lagret.");
+  } catch (cause) {
+    showError(cause);
+  } finally {
+    submitButton.disabled = false;
+  }
 });
 
 elements.topicForm.addEventListener("submit", async (event) => {
