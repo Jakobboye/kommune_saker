@@ -412,7 +412,7 @@ class Database:
         return json.loads(row["raw_json"]) if row else None
 
     def get_cases(self, meeting_id: int) -> list[dict[str, Any]]:
-        return self._rows(
+        cases = self._rows(
             """
             SELECT id, meeting_id, sequence_number, case_year, case_type,
                    case_number, title, protocol_published, protocol_restricted,
@@ -423,6 +423,20 @@ class Database:
             """,
             (meeting_id,),
         )
+        meeting = self.get_meeting_raw(meeting_id)
+        meeting_documents = (
+            meeting.get("MeetingDocuments") if meeting else None
+        )
+        protocol_published = isinstance(meeting_documents, list) and any(
+            isinstance(document, dict)
+            and document.get("DmbDocumentTypeId") == "MP"
+            and not document.get("IsRestricted")
+            for document in meeting_documents
+        )
+        if protocol_published:
+            for case in cases:
+                case["protocol_published"] = 1
+        return cases
 
     def get_changes(self, meeting_id: int) -> list[dict[str, Any]]:
         return self._rows(

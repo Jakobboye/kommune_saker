@@ -141,6 +141,48 @@ async def test_sync_refreshes_an_already_imported_past_meeting(database, setting
     assert fake.meeting_ids == [1, 1]
 
 
+def test_published_meeting_protocol_marks_cases_as_published(database):
+    now = "2026-12-17T10:00:00+01:00"
+    database.upsert_board(8, "Kommunestyret", "KST", now)
+    database.upsert_meeting(
+        {
+            "Id": 96,
+            "DmbId": 8,
+            "MeetingNumber": 9,
+            "StartDate": "2026-12-09T17:15:00+01:00",
+            "EndDate": "2026-12-09T19:50:00+01:00",
+            "Database": "db-id",
+            "MeetingDocuments": [
+                {
+                    "Id": 622,
+                    "DmbDocumentTypeId": "MP",
+                    "IsRestricted": False,
+                }
+            ],
+        },
+        {"MO_ID": 96, "UT_ID": 8},
+        "meeting-hash",
+        now,
+    )
+    database.replace_cases(
+        96,
+        [
+            {
+                "Id": 981,
+                "Title": "Rapportering 3. kvartal 2026",
+                "ProtocolPublished": False,
+                "ProtocolRestricted": False,
+            }
+        ],
+        now,
+    )
+    database.commit()
+
+    case = database.get_cases(96)[0]
+
+    assert case["protocol_published"] == 1
+
+
 @pytest.mark.asyncio
 async def test_removed_case_is_recorded_as_a_change(database, settings):
     fake = FakeElements()
