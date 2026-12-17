@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     copilot_max_meeting_chars: int = 16_000
     ollama_base_url: str = "http://127.0.0.1:11434/v1"
     ollama_model: str = "qwen3:14b"
+    # Ollama's default context window is small (often 4096 tokens).
+    ollama_max_context_chars: int = 9_000
     app_timezone: str = "Europe/Oslo"
 
     @field_validator("copilot_model", mode="before")

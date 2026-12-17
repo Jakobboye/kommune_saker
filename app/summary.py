@@ -10,6 +10,7 @@ from openai import (
     APIConnectionError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     NotFoundError,
 )
 from pydantic import BaseModel, Field, ValidationError
@@ -101,6 +102,13 @@ class LocalModel:
             raise ValueError(
                 f"Ollama-modellen '{self.model}' finnes ikke lokalt. "
                 "Installer den med «ollama pull <modellnavn>» eller velg en annen modell."
+            ) from exc
+        except BadRequestError as exc:
+            raise ValueError(
+                f"Ollama-modellen '{self.model}' avviste forespørselen: "
+                "teksten er lengre enn kontekstvinduet. Øk kontekstlengden i "
+                "Ollama (miljøvariabelen OLLAMA_CONTEXT_LENGTH, f.eks. 16384) "
+                "eller senk KOMMUNE_SAKER_OLLAMA_MAX_CONTEXT_CHARS."
             ) from exc
         except APIConnectionError as exc:
             raise ValueError(
@@ -804,11 +812,15 @@ Møteprotokoll og andre møteomfattende dokumenter:
         cases: list[dict[str, Any]],
         meeting_documents: list[dict[str, Any]],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        total_limit = max(8_000, self._settings.copilot_max_context_chars)
-        meeting_limit = min(
-            self._settings.copilot_max_meeting_chars,
-            total_limit,
-        )
+        if self._settings.ai_provider == "ollama":
+            total_limit = max(2_000, self._settings.ollama_max_context_chars)
+            meeting_limit = total_limit // 4
+        else:
+            total_limit = max(8_000, self._settings.copilot_max_context_chars)
+            meeting_limit = min(
+                self._settings.copilot_max_meeting_chars,
+                total_limit,
+            )
         bounded_meeting = self._limit_documents(
             meeting_documents, meeting_limit
         )
