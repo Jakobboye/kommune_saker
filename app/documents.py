@@ -2,7 +2,7 @@ import hashlib
 import io
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from docx import Document
 from pypdf import PdfReader
@@ -17,9 +17,9 @@ class DocumentPolicyError(ValueError):
 @dataclass(frozen=True)
 class PublicDocument:
     id: int
-    case_id: int
+    case_id: int | None
     meeting_id: int
-    registry_entry_id: int
+    registry_entry_id: int | None
     title: str
     document_type: str | None
     is_main: bool
@@ -86,6 +86,50 @@ def public_documents_for_case(
                 source_url=(
                     f"{base_url.rstrip('/')}/Documents/ShowDocument/{database_id}/"
                     f"{registry_entry_id}/{document_id}"
+                ),
+            )
+        )
+    return documents
+
+
+def public_documents_for_meeting(
+    meeting_detail: dict[str, Any],
+    *,
+    database_id: str,
+    base_url: str,
+) -> list[PublicDocument]:
+    meeting_id = meeting_detail.get("Id")
+    if meeting_id is None:
+        raise DocumentPolicyError("Møtet mangler ID")
+
+    documents: list[PublicDocument] = []
+    raw_meeting_documents = meeting_detail.get("MeetingDocuments")
+    if not isinstance(raw_meeting_documents, list):
+        return documents
+    for raw_document in raw_meeting_documents:
+        if not isinstance(raw_document, dict):
+            continue
+        meeting_document = cast(dict[str, Any], raw_document)
+        if (
+            meeting_document.get("IsRestricted")
+            or meeting_document.get("DmbDocumentTypeId") != "MP"
+        ):
+            continue
+        document_id = meeting_document.get("Id")
+        if document_id is None:
+            continue
+        documents.append(
+            PublicDocument(
+                id=int(document_id),
+                case_id=None,
+                meeting_id=int(meeting_id),
+                registry_entry_id=None,
+                title=str(meeting_document.get("Title") or "Møteprotokoll"),
+                document_type="MP",
+                is_main=True,
+                source_url=(
+                    f"{base_url.rstrip('/')}/Documents/ShowMeetingDocument/"
+                    f"{database_id}/{meeting_id}/MP/{document_id}"
                 ),
             )
         )

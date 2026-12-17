@@ -405,6 +405,12 @@ class Database:
         )
         return rows[0] if rows else None
 
+    def get_meeting_raw(self, meeting_id: int) -> dict[str, Any] | None:
+        row = self._connection.execute(
+            "SELECT raw_json FROM meetings WHERE id = ?", (meeting_id,)
+        ).fetchone()
+        return json.loads(row["raw_json"]) if row else None
+
     def get_cases(self, meeting_id: int) -> list[dict[str, Any]]:
         return self._rows(
             """
@@ -516,6 +522,19 @@ class Database:
             (meeting_id,),
         )
 
+    def get_meeting_text_context(self, meeting_id: int) -> list[dict[str, Any]]:
+        return self._rows(
+            """
+            SELECT d.id AS document_id, d.title AS document_title, d.source_url,
+                   d.document_type, dc.page_start, dc.page_end, dc.text
+            FROM documents d
+            JOIN document_chunks dc ON dc.document_id = d.id
+            WHERE d.meeting_id = ? AND d.case_id IS NULL
+            ORDER BY d.id, dc.chunk_index
+            """,
+            (meeting_id,),
+        )
+
     def get_document_hashes(self, meeting_id: int) -> list[str]:
         rows = self._rows(
             """
@@ -594,6 +613,8 @@ class Database:
             (name, query, board_id),
         )
         self._connection.commit()
+        if cursor.lastrowid is None:
+            raise RuntimeError("SQLite returnerte ikke ID for temaet")
         return int(cursor.lastrowid)
 
     def begin_sync(self, year: int, started_at: str) -> int:
@@ -605,6 +626,8 @@ class Database:
             (started_at, year),
         )
         self._connection.commit()
+        if cursor.lastrowid is None:
+            raise RuntimeError("SQLite returnerte ikke ID for synkroniseringen")
         return int(cursor.lastrowid)
 
     def finish_sync(

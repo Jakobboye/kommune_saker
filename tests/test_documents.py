@@ -1,6 +1,10 @@
 import json
 
-from app.documents import extract_chunks, public_documents_for_case
+from app.documents import (
+    extract_chunks,
+    public_documents_for_case,
+    public_documents_for_meeting,
+)
 
 
 def test_public_documents_ignore_restricted_entries():
@@ -63,3 +67,40 @@ def test_document_fixture_contract_shape_can_be_json_serialized():
         "RegistryEntry": {"Id": 99, "Documents": []},
     }
     assert json.loads(json.dumps(detail)) == detail
+
+
+def test_public_documents_include_only_open_meeting_protocols():
+    documents = public_documents_for_meeting(
+        {
+            "Id": 94,
+            "MeetingDocuments": [
+                {
+                    "Id": 599,
+                    "Title": "Forside",
+                    "DmbDocumentTypeId": "FI",
+                    "IsRestricted": False,
+                },
+                {
+                    "Id": 601,
+                    "Title": "Møteprotokoll",
+                    "DmbDocumentTypeId": "MP",
+                    "IsRestricted": False,
+                },
+                {
+                    "Id": 602,
+                    "Title": "Skjermet",
+                    "DmbDocumentTypeId": "MP",
+                    "IsRestricted": True,
+                },
+            ],
+        },
+        database_id="database-id",
+        base_url="https://elements.example/publikum",
+    )
+
+    assert len(documents) == 1
+    assert documents[0].id == 601
+    assert documents[0].case_id is None
+    assert documents[0].source_url.endswith(
+        "/ShowMeetingDocument/database-id/94/MP/601"
+    )

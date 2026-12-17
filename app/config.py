@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,9 +23,23 @@ class Settings(BaseSettings):
     copilot_command: str = "copilot"
     copilot_model: str | None = None
     copilot_timeout_seconds: int = 600
+    copilot_max_context_chars: int = 60_000
+    copilot_max_chars_per_case: int = 6_000
+    copilot_max_meeting_chars: int = 16_000
     ollama_base_url: str = "http://127.0.0.1:11434/v1"
     ollama_model: str = "qwen3:14b"
     app_timezone: str = "Europe/Oslo"
+
+    @field_validator("copilot_model", mode="before")
+    @classmethod
+    def use_economy_model_when_empty(
+        cls, value: object
+    ) -> object:
+        if value is None or (
+            isinstance(value, str) and not value.strip()
+        ):
+            return None
+        return value
 
     @property
     def database_path(self) -> Path:

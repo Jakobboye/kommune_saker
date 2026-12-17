@@ -154,3 +154,78 @@ async def test_agent_answers_only_after_summary_exists(database, settings):
 
     with pytest.raises(ValueError, match="Generer et sammendrag"):
         await service.answer("Hva er viktig?", 1)
+
+
+def test_meeting_protocol_can_support_a_case_summary():
+    response = {
+        "overview": ["Vedtaket fremgår av møteprotokollen."],
+        "cases": [
+            {
+                "case_id": 100,
+                "title": "Vedtak",
+                "summary": "Saken ble vedtatt i møtet.",
+                "citations": [],
+            }
+        ],
+    }
+    cases = [{"case_id": 100, "documents": []}]
+    meeting_documents = [
+        {
+            "document_id": 601,
+            "title": "Møteprotokoll",
+            "page": 4,
+            "url": "https://elements.example/meeting-protocol/601",
+            "text": "PS 1 ble vedtatt.",
+        }
+    ]
+
+    repaired = SummaryService._fill_missing_citations(
+        response, cases, meeting_documents
+    )
+    summary = MeetingSummary.model_validate(repaired)
+
+    assert summary.cases[0].citations[0].document_id == 601
+    SummaryService._validate_summary_sources(
+        summary, cases, meeting_documents
+    )
+
+
+def test_inexact_model_citation_is_normalized_to_trusted_source():
+    response = {
+        "overview": ["Møtet har et vedtak."],
+        "cases": [
+            {
+                "case_id": 100,
+                "title": "Vedtak",
+                "summary": "Saken ble vedtatt.",
+                "citations": [
+                    {
+                        "document_id": 601,
+                        "title": "Moteprotokoll.pdf",
+                        "page": 99,
+                        "url": "https://wrong.example/protocol",
+                    }
+                ],
+            }
+        ],
+    }
+    cases = [{"case_id": 100, "documents": []}]
+    meeting_documents = [
+        {
+            "document_id": 601,
+            "title": "Møteprotokoll",
+            "page": 4,
+            "url": "https://elements.example/meeting-protocol/601",
+            "text": "PS 1 ble vedtatt.",
+        }
+    ]
+
+    canonical = SummaryService._canonicalize_citations(
+        response, cases, meeting_documents
+    )
+    summary = MeetingSummary.model_validate(canonical)
+
+    assert summary.cases[0].citations[0].title == "Møteprotokoll"
+    assert summary.cases[0].citations[0].page == 4
+    assert summary.cases[0].citations[0].url.endswith("/601")
+    assert "normalisert" in (summary.cases[0].uncertainty or "")

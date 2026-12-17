@@ -53,6 +53,17 @@ KOMMUNE_SAKER_COPILOT_COMMAND=copilot
 KOMMUNE_SAKER_COPILOT_MODEL=
 ```
 
+Tom modellverdi bruker kontoen din tilgjengelige standardmodell og unngår at en
+modell som ikke er aktivert stopper analysen. Hvis du eksplisitt vil pinne en
+modell, bruk modellnavnet som vises i Copilots `/model`-meny. Dersom en pinnet
+modell senere er utilgjengelig, prøver appen automatisk én gang uten `--model`.
+Appen begrenser også dokumentkonteksten og gjenbruker et lagret sammendrag når
+kildehash, modell og promptversjon er uendret. Juster verdiene
+`KOMMUNE_SAKER_COPILOT_MAX_CONTEXT_CHARS`,
+`KOMMUNE_SAKER_COPILOT_MAX_CHARS_PER_CASE` og
+`KOMMUNE_SAKER_COPILOT_MAX_MEETING_CHARS` hvis du vil prioritere enten kostnad
+eller mer dokumentgrunnlag.
+
 Appen kjører Copilot ikke-interaktivt, uten å gi den fil-, shell- eller
 nettverkstillatelser. Sammendragsgrunnlaget sendes til GitHub/Copilots
 modellinfrastruktur. Personlige Copilot-abonnementer kan ha andre

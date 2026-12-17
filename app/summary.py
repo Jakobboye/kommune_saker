@@ -12,9 +12,10 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .db import Database
 from .documents import content_hash, fetch_and_extract, public_documents_for_case
+from .documents import public_documents_for_meeting
 from .elements import ElementsClient
 
-PROMPT_VERSION = "meeting-summary-v1"
+PROMPT_VERSION = "meeting-summary-v2"
 WINDOWS_PROMPT_LIMIT = 24_000
 
 
@@ -111,7 +112,11 @@ class CopilotModel:
         timeout_seconds: int = 600,
         working_directory: str | os.PathLike[str] | None = None,
     ) -> None:
-        self.model = f"GitHub Copilot{f' ({model})' if model else ''}"
+        self.model = (
+            f"GitHub Copilot ({model})"
+            if model
+            else "GitHub Copilot (account default)"
+        )
         self._command = command
         self._copilot_model = model
         self._timeout_seconds = timeout_seconds
@@ -123,46 +128,66 @@ class CopilotModel:
             "Svar med bare ett gyldig JSON-objekt, uten Markdown-code-fence.\n\n"
             f"{user}"
         )
-        arguments = [
-            self._command,
-            "--silent",
-            "--no-ask-user",
-            "--no-auto-update",
-        ]
-        if self._copilot_model:
-            arguments.extend(["--model", self._copilot_model])
         use_stdin = len(prompt) > WINDOWS_PROMPT_LIMIT
-        if not use_stdin:
-            arguments.extend(["--prompt", prompt])
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *arguments,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=self._working_directory,
-            )
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(
-                    prompt.encode("utf-8") if use_stdin else None
-                ),
-                timeout=self._timeout_seconds,
-            )
-        except FileNotFoundError as exc:
-            raise ValueError(
-                "GitHub Copilot CLI ble ikke funnet. Installer GitHub.Copilot "
-                "og logg inn før du analyserer møtet."
-            ) from exc
-        except TimeoutError as exc:
-            raise ValueError(
-                f"GitHub Copilot svarte ikke innen {self._timeout_seconds} sekunder."
-            ) from exc
+        candidates: list[str | None] = [self._copilot_model]
+        if self._copilot_model:
+            candidates.append(None)
+        last_error = ""
+        output = ""
+        for candidate in candidates:
+            arguments = [
+                self._command,
+                "--silent",
+                "--no-ask-user",
+                "--no-auto-update",
+            ]
+            if candidate:
+                arguments.extend(["--model", candidate])
+            if not use_stdin:
+                arguments.extend(["--prompt", prompt])
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    *arguments,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=self._working_directory,
+                )
+                stdout, stderr = await asyncio.wait_for(
+                    process.communicate(
+                        prompt.encode("utf-8") if use_stdin else None
+                    ),
+                    timeout=self._timeout_seconds,
+                )
+            except FileNotFoundError as exc:
+                raise ValueError(
+                    "GitHub Copilot CLI ble ikke funnet. Installer GitHub.Copilot "
+                    "og logg inn før du analyserer møtet."
+                ) from exc
+            except TimeoutError as exc:
+                raise ValueError(
+                    f"GitHub Copilot svarte ikke innen "
+                    f"{self._timeout_seconds} sekunder."
+                ) from exc
 
-        output = stdout.decode("utf-8", errors="replace").strip()
-        error = stderr.decode("utf-8", errors="replace").strip()
-        if process.returncode != 0:
-            detail = error or output or "ukjent feil"
-            raise ValueError(f"GitHub Copilot CLI feilet: {detail[:800]}")
+            output = stdout.decode("utf-8", errors="replace").strip()
+            error = stderr.decode("utf-8", errors="replace").strip()
+            if process.returncode == 0:
+                self.model = (
+                    f"GitHub Copilot ({candidate})"
+                    if candidate
+                    else "GitHub Copilot (account default)"
+                )
+                break
+            last_error = error or output or "ukjent feil"
+            if not candidate or "not available" not in last_error.lower():
+                raise ValueError(
+                    f"GitHub Copilot CLI feilet: {last_error[:800]}"
+                )
+        else:
+            raise ValueError(
+                f"GitHub Copilot CLI feilet: {last_error[:800]}"
+            )
         if not output:
             raise ValueError("GitHub Copilot returnerte et tomt svar")
         output = self._strip_json_fence(output)
@@ -210,7 +235,13 @@ class SummaryService:
             meeting_id, str(meeting["database_id"])
         )
         contexts = self._database.get_case_text_context(meeting_id)
-        if not contexts or all(row["text"] is None for row in contexts):
+        meeting_documents = self._build_meeting_documents(
+            self._database.get_meeting_text_context(meeting_id)
+        )
+        if (
+            not contexts
+            or all(row["text"] is None for row in contexts)
+        ) and not meeting_documents:
             raise ValueError(
                 "Det finnes ingen offentlig tekst å analysere for dette møtet"
             )
@@ -225,13 +256,39 @@ class SummaryService:
             "metadata-kilden skal du uttrykkelig si at dokumenttekst mangler. "
             "Svar med JSON som nøyaktig følger mønsteret i spørsmålet."
         )
-        prompt = self._summary_prompt(meeting, cases)
+        source_hash = hashlib.sha256(
+            "\n".join(
+                self._database.get_document_hashes(meeting_id)
+            ).encode()
+        ).hexdigest()
+        cached = self._database.get_latest_summary(meeting_id)
+        configured_model = self._configured_model_name()
+        if (
+            cached
+            and cached["source_hash"] == source_hash
+            and cached["prompt_version"] == PROMPT_VERSION
+            and cached["model"] == configured_model
+        ):
+            return {
+                "meeting_id": meeting_id,
+                "model": cached["model"],
+                "prompt_version": cached["prompt_version"],
+                "created_at": cached["created_at"],
+                "summary": cached["summary"],
+                "cached": True,
+            }
+        prompt = self._summary_prompt(meeting, cases, meeting_documents)
         response, model_name = await self._ask_model(system, prompt)
-        response = self._fill_missing_citations(response, cases)
+        response = self._fill_missing_citations(
+            response, cases, meeting_documents
+        )
+        response = self._canonicalize_citations(
+            response, cases, meeting_documents
+        )
         summary = MeetingSummary.model_validate(response)
-        self._validate_summary_sources(summary, cases)
-        hashes = self._database.get_document_hashes(meeting_id)
-        source_hash = hashlib.sha256("\n".join(hashes).encode()).hexdigest()
+        self._validate_summary_sources(
+            summary, cases, meeting_documents
+        )
         now = datetime.now(ZoneInfo(self._settings.app_timezone)).isoformat()
         self._database.save_summary(
             meeting_id=meeting_id,
@@ -248,6 +305,7 @@ class SummaryService:
             "prompt_version": PROMPT_VERSION,
             "created_at": now,
             "summary": summary.model_dump(),
+            "cached": False,
         }
 
     async def answer(self, question: str, meeting_id: int | None) -> dict[str, Any]:
@@ -291,10 +349,31 @@ class SummaryService:
         ) as model:
             return await model.json_response(system, prompt), model.model
 
+    def _configured_model_name(self) -> str:
+        if self._settings.ai_provider == "copilot":
+            model = CopilotModel(
+                command=self._settings.copilot_command,
+                model=self._settings.copilot_model,
+                timeout_seconds=self._settings.copilot_timeout_seconds,
+                working_directory=self._settings.data_dir,
+            )
+            return model.model
+        return self._settings.ollama_model
+
     async def _prepare_documents(
         self, meeting_id: int, database_id: str
     ) -> None:
         now = datetime.now(ZoneInfo(self._settings.app_timezone)).isoformat()
+        meeting_detail = self._database.get_meeting_raw(meeting_id)
+        if not meeting_detail:
+            raise ValueError("Møtedetaljene finnes ikke lokalt")
+        for document in public_documents_for_meeting(
+            meeting_detail,
+            database_id=database_id,
+            base_url=self._settings.elements_base_url,
+        ):
+            await self._save_extracted_document(document, now)
+
         for case in self._database.get_cases(meeting_id):
             if case["protocol_restricted"]:
                 continue
@@ -305,31 +384,36 @@ class SummaryService:
                 base_url=self._settings.elements_base_url,
             )
             for document in documents:
-                raw, mime_type, chunks = await fetch_and_extract(
-                    self._elements, document
-                )
-                self._database.save_document(
-                    document_id=document.id,
-                    case_id=document.case_id,
-                    meeting_id=meeting_id,
-                    title=document.title,
-                    document_type=document.document_type,
-                    mime_type=mime_type.split(";", 1)[0],
-                    is_main=document.is_main,
-                    source_url=document.source_url,
-                    content_hash=content_hash(raw),
-                    chunks=[
-                        (
-                            chunk.index,
-                            chunk.page_start,
-                            chunk.page_end,
-                            chunk.text,
-                        )
-                        for chunk in chunks
-                    ],
-                    now=now,
-                )
+                await self._save_extracted_document(document, now)
         self._database.commit()
+
+    async def _save_extracted_document(
+        self, document: Any, now: str
+    ) -> None:
+        raw, mime_type, chunks = await fetch_and_extract(
+            self._elements, document
+        )
+        self._database.save_document(
+            document_id=document.id,
+            case_id=document.case_id,
+            meeting_id=document.meeting_id,
+            title=document.title,
+            document_type=document.document_type,
+            mime_type=mime_type.split(";", 1)[0],
+            is_main=document.is_main,
+            source_url=document.source_url,
+            content_hash=content_hash(raw),
+            chunks=[
+                (
+                    chunk.index,
+                    chunk.page_start,
+                    chunk.page_end,
+                    chunk.text,
+                )
+                for chunk in chunks
+            ],
+            now=now,
+        )
 
     @staticmethod
     def _build_case_contexts(
@@ -359,6 +443,22 @@ class SummaryService:
                 )
         return list(cases.values())
 
+    @staticmethod
+    def _build_meeting_documents(
+        rows: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "document_id": row["document_id"],
+                "title": row["document_title"],
+                "page": row["page_start"],
+                "url": row["source_url"],
+                "text": row["text"],
+            }
+            for row in rows
+            if row["text"]
+        ]
+
     def _add_metadata_sources(
         self, cases: list[dict[str, Any]], meeting_id: int
     ) -> list[dict[str, Any]]:
@@ -386,7 +486,9 @@ class SummaryService:
 
     @staticmethod
     def _fill_missing_citations(
-        response: dict[str, Any], cases: list[dict[str, Any]]
+        response: dict[str, Any],
+        cases: list[dict[str, Any]],
+        meeting_documents: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         documents_by_case: dict[int, list[dict[str, Any]]] = {
             int(case["case_id"]): cast(
@@ -410,6 +512,14 @@ class SummaryService:
                 continue
             case_id = int(raw_case_id)
             documents = documents_by_case.get(case_id)
+            if (
+                meeting_documents
+                and (
+                    not documents
+                    or all(int(document["document_id"]) == 0 for document in documents)
+                )
+            ):
+                documents = meeting_documents
             if not documents:
                 continue
             source = documents[0]
@@ -436,7 +546,9 @@ class SummaryService:
 
     @staticmethod
     def _validate_summary_sources(
-        summary: MeetingSummary, cases: list[dict[str, Any]]
+        summary: MeetingSummary,
+        cases: list[dict[str, Any]],
+        meeting_documents: list[dict[str, Any]] | None = None,
     ) -> None:
         contexts = {
             int(case["case_id"]): {
@@ -449,6 +561,15 @@ class SummaryService:
                 for document in case["documents"]
             }
             for case in cases
+        }
+        meeting_sources = {
+            (
+                int(document["document_id"]),
+                str(document["title"]),
+                document["page"],
+                str(document["url"]),
+            )
+            for document in meeting_documents or []
         }
         for case in summary.cases:
             allowed = contexts.get(case.case_id)
@@ -463,11 +584,113 @@ class SummaryService:
                     citation.page,
                     citation.url,
                 )
-                if source not in allowed:
+                if source not in allowed and source not in meeting_sources:
                     raise ValueError(
                         "Modellen laget en kildehenvisning som ikke finnes i "
                         "dokumentgrunnlaget"
                     )
+
+    @staticmethod
+    def _canonicalize_citations(
+        response: dict[str, Any],
+        cases: list[dict[str, Any]],
+        meeting_documents: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        documents_by_case = {
+            int(case["case_id"]): cast(
+                list[dict[str, Any]], case["documents"]
+            )
+            for case in cases
+        }
+        response_cases_value = response.get("cases")
+        if not isinstance(response_cases_value, list):
+            return response
+        for raw_response_case in cast(list[Any], response_cases_value):
+            if not isinstance(raw_response_case, dict):
+                continue
+            response_case = cast(dict[str, Any], raw_response_case)
+            raw_case_id = response_case.get("case_id")
+            if not isinstance(raw_case_id, (int, str)):
+                continue
+            case_documents = documents_by_case.get(int(raw_case_id), [])
+            trusted_documents = list(case_documents)
+            trusted_documents.extend(meeting_documents or [])
+            raw_citations = response_case.get("citations")
+            if not isinstance(raw_citations, list):
+                raw_citations = []
+
+            repaired: list[dict[str, Any]] = []
+            changed = False
+            for raw_citation in cast(list[Any], raw_citations):
+                if not isinstance(raw_citation, dict):
+                    changed = True
+                    continue
+                citation = cast(dict[str, Any], raw_citation)
+                matched = SummaryService._find_trusted_document(
+                    citation, trusted_documents
+                )
+                if matched is None:
+                    changed = True
+                    continue
+                normalized: dict[str, Any] = {
+                    "document_id": int(matched["document_id"]),
+                    "title": str(matched["title"]),
+                    "page": matched["page"],
+                    "url": str(matched["url"]),
+                }
+                repaired.append(normalized)
+                if any(citation.get(key) != normalized[key] for key in normalized):
+                    changed = True
+
+            if not repaired and trusted_documents:
+                source = trusted_documents[0]
+                repaired = [
+                    {
+                        "document_id": int(source["document_id"]),
+                        "title": str(source["title"]),
+                        "page": source["page"],
+                        "url": str(source["url"]),
+                    }
+                ]
+                changed = True
+
+            response_case["citations"] = repaired
+            if changed:
+                uncertainty = response_case.get("uncertainty")
+                note = (
+                    "Kildehenvisningen ble normalisert mot appens dokumentgrunnlag."
+                )
+                response_case["uncertainty"] = (
+                    f"{uncertainty} {note}".strip()
+                    if isinstance(uncertainty, str) and uncertainty
+                    else note
+                )
+        return response
+
+    @staticmethod
+    def _find_trusted_document(
+        citation: dict[str, Any],
+        documents: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        citation_id = citation.get("document_id")
+        citation_url = citation.get("url")
+        for document in documents:
+            normalized_id: int | None = None
+            if isinstance(citation_id, int):
+                normalized_id = citation_id
+            elif isinstance(citation_id, str) and citation_id.isdigit():
+                normalized_id = int(citation_id)
+            if (
+                normalized_id is not None
+                and int(document["document_id"]) == normalized_id
+            ):
+                return document
+            if (
+                isinstance(citation_url, str)
+                and citation_url == str(document["url"])
+            ):
+                return document
+        return None
 
     @staticmethod
     def _validate_agent_sources(
@@ -484,13 +707,18 @@ class SummaryService:
         if any(url not in known_urls for url in answer.source_urls):
             raise ValueError("Agenten viste til en kilde utenfor sammendraget")
 
-    @staticmethod
     def _summary_prompt(
-        meeting: dict[str, Any], cases: list[dict[str, Any]]
+        self,
+        meeting: dict[str, Any],
+        cases: list[dict[str, Any]],
+        meeting_documents: list[dict[str, Any]] | None = None,
     ) -> str:
         citation_example = (
             '{"document_id":1,"title":"Saksframlegg","page":1,'
             '"url":"/Documents/ShowDocument/..."}'
+        )
+        case_contexts, meeting_contexts = self._limit_context_for_credits(
+            cases, meeting_documents or []
         )
         return f"""
 Lag et møte- og sakssammendrag for:
@@ -516,6 +744,67 @@ Returner ett JSON-objekt med:
 }}
 
 Kildemateriale:
-{json.dumps(cases, ensure_ascii=False)}
+{json.dumps(case_contexts, ensure_ascii=False)}
+
+Møteprotokoll og andre møteomfattende dokumenter:
+{json.dumps(meeting_contexts, ensure_ascii=False)}
 """.strip()
+
+    def _limit_context_for_credits(
+        self,
+        cases: list[dict[str, Any]],
+        meeting_documents: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        total_limit = max(8_000, self._settings.copilot_max_context_chars)
+        meeting_limit = min(
+            self._settings.copilot_max_meeting_chars,
+            total_limit,
+        )
+        bounded_meeting = self._limit_documents(
+            meeting_documents, meeting_limit
+        )
+        remaining = max(
+            0,
+            total_limit
+            - sum(len(document["text"]) for document in bounded_meeting),
+        )
+        case_count = max(1, len(cases))
+        per_case_limit = min(
+            self._settings.copilot_max_chars_per_case,
+            max(800, remaining // case_count),
+        )
+        bounded_cases: list[dict[str, Any]] = []
+        for case in cases:
+            bounded = dict(case)
+            bounded["documents"] = self._limit_documents(
+                cast(list[dict[str, Any]], case["documents"]),
+                per_case_limit,
+            )
+            bounded_cases.append(bounded)
+        return bounded_cases, bounded_meeting
+
+    @staticmethod
+    def _limit_documents(
+        documents: list[dict[str, Any]], limit: int
+    ) -> list[dict[str, Any]]:
+        if limit <= 0:
+            return []
+        remaining = limit
+        bounded: list[dict[str, Any]] = []
+        for document in documents:
+            if remaining <= 0:
+                break
+            copy = dict(document)
+            text = str(document.get("text") or "")
+            if len(text) > remaining:
+                copy["text"] = (
+                    text[:remaining].rstrip()
+                    + "\n[... tekst forkortet for å redusere AI-forbruk ...]"
+                )
+                bounded.append(copy)
+                break
+            copy["text"] = text
+            bounded.append(copy)
+            remaining -= len(text)
+        return bounded
 

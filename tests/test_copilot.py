@@ -41,6 +41,7 @@ def test_copilot_is_default_provider(tmp_path: Path):
     settings = Settings(data_dir=tmp_path)
 
     assert settings.ai_provider == "copilot"
+    assert settings.copilot_model is None
 
 
 @pytest.mark.asyncio
@@ -142,4 +143,75 @@ async def test_summary_service_selects_copilot_provider(
     result, model_name = await ask_model("Return JSON", "Meeting data")
 
     assert result == {"ok": True}
-    assert model_name == "GitHub Copilot"
+    assert model_name == "GitHub Copilot (account default)"
+
+
+@pytest.mark.asyncio
+async def test_copilot_falls_back_when_pinned_model_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    calls: list[list[str]] = []
+
+    async def fake_exec(*arguments: str, **kwargs: object):
+        del kwargs
+        calls.append(list(arguments))
+        if len(calls) == 1:
+            return FakeProcess(
+                "",
+                returncode=1,
+                error='Model "gpt-5-mini" is not available.',
+            )
+        return FakeProcess(json.dumps({"ok": True}))
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    model = CopilotModel(
+        command="copilot-test",
+        model="gpt-5-mini",
+        working_directory=tmp_path,
+    )
+
+    result = await model.json_response("Return JSON", "Meeting data")
+
+    assert result == {"ok": True}
+    assert "--model" in calls[0]
+    assert "--model" not in calls[1]
+    assert model.model == "GitHub Copilot (account default)"
+
+
+def test_copilot_context_is_bounded(
+    database: Database, settings: Settings
+):
+    settings.copilot_max_context_chars = 12_000
+    settings.copilot_max_meeting_chars = 4_000
+    settings.copilot_max_chars_per_case = 6_000
+    service = SummaryService(database, DummyElements(), settings)
+    meeting_documents = [
+        {
+            "document_id": 601,
+            "title": "Møteprotokoll",
+            "page": 1,
+            "url": "https://example.test/protocol",
+            "text": "P" * 20_000,
+        }
+    ]
+    cases = [
+        {
+            "case_id": 1,
+            "documents": [
+                {
+                    "document_id": 10,
+                    "title": "Saksframlegg",
+                    "page": 1,
+                    "url": "https://example.test/case",
+                    "text": "S" * 20_000,
+                }
+            ],
+        }
+    ]
+
+    bounded_cases, bounded_meeting = service._limit_context_for_credits(
+        cases, meeting_documents
+    )
+
+    assert len(bounded_meeting[0]["text"]) <= 4_100
+    assert len(bounded_cases[0]["documents"][0]["text"]) <= 6_100
