@@ -154,6 +154,8 @@ tests/          # fixture- and unit tests
 
 - Elements API-et er udokumentert og kan endre seg.
 - OCR for skannede dokumenter er ikke med i MVP.
+- Bildevedlegg (PNG/JPEG og lignende) lagres foreløpig bare som metadata og
+  hoppes over ved tekstuttrekk; de stopper ikke analysen av øvrige dokumenter.
 - Modellhastighet avhenger av lokal CPU/GPU og valgt modell.
 - Modellsvaret kan være ufullstendig og må kontrolleres mot originalkildene.
 - Ikke bruk appen til automatisk kildesynk uten avtale med datakilden.

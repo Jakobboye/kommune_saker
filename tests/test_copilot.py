@@ -37,7 +37,10 @@ class DummyElements(ElementsClient):
         pass
 
 
-def test_copilot_is_default_provider(tmp_path: Path):
+def test_copilot_is_default_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
     settings = Settings(data_dir=tmp_path)
 
     assert settings.ai_provider == "copilot"

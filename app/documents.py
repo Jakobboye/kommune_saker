@@ -165,6 +165,10 @@ def extract_chunks(
         return _extract_docx(data)
     if normalized_type.startswith("text/") or normalized_name.endswith(".txt"):
         return chunk_text(data.decode("utf-8", errors="replace"), page=None)
+    if normalized_type.startswith("image/") or normalized_name.endswith(
+        (".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff")
+    ):
+        return []
     raise DocumentPolicyError(
         f"Støtter ikke dokumenttypen {normalized_type or 'ukjent'}"
     )

@@ -60,6 +60,22 @@ def test_text_extraction_is_chunked_and_normalized():
     assert chunks[0].text == "Første setning. Andre setning."
 
 
+def test_image_documents_are_skipped_without_failing_analysis():
+    chunks = extract_chunks(b"not decoded as OCR", content_type="image/png")
+
+    assert chunks == []
+
+
+def test_image_filename_is_skipped_when_mime_type_is_generic():
+    chunks = extract_chunks(
+        b"not decoded as OCR",
+        content_type="application/octet-stream",
+        filename="vedlegg.PNG",
+    )
+
+    assert chunks == []
+
+
 def test_document_fixture_contract_shape_can_be_json_serialized():
     detail = {
         "Id": 12,
